@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#b5651d">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Tarros de notas</title>
+<style>
+  :root {
+    --bg: #fdf6ec; --card: #ffffff; --ink: #2e2a25; --muted: #7a7166;
+    --brand: #b5651d; --brand-dark: #8f4d12; --line: #eadfce;
+    --day: #e9a820; --day-bg: #fff3d1; --night: #3b4a7a; --night-bg: #e4e8f7;
+    --danger: #b3261e; --ok: #2e7d32;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100vh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 12px; padding: 12px 18px;
+    background: var(--brand); color: #fff; font-weight: 600; }
+  button:active { filter: brightness(.9); }
+  button[disabled] { opacity: .55; cursor: default; }
+  button.secondary { background: #efe5d6; color: var(--ink); }
+  button.danger { background: var(--danger); }
+  button.small { padding: 7px 12px; font-size: 14px; border-radius: 9px; }
+  button.link { background: none; color: var(--muted); padding: 6px 10px; font-weight: 500; text-decoration: underline; }
+  input[type=text], input[type=password], textarea { width: 100%; font: inherit; padding: 12px 14px;
+    border: 1.5px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); }
+  input:focus, textarea:focus { outline: 2px solid var(--brand); border-color: var(--brand); }
+  label { display: block; font-weight: 600; margin: 14px 0 6px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
+  .error { color: var(--danger); font-weight: 600; margin: 12px 0 0; min-height: 1.2em; }
+
+  .center { max-width: 420px; margin: 0 auto; padding: 36px 22px; }
+  .center h1 { margin: 0 0 4px; font-size: 28px; }
+  .logo { display: flex; gap: 8px; font-size: 40px; margin-bottom: 8px; }
+
+  header.top { position: sticky; top: 0; z-index: 10; background: var(--brand); color: #fff;
+    display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; }
+  header.top h1 { margin: 0; font-size: 20px; }
+  header.top button { background: rgba(255,255,255,.2); padding: 7px 12px; font-size: 14px; }
+
+  main { max-width: 640px; margin: 0 auto; padding: 14px 14px 120px; }
+  .tabs { display: flex; gap: 10px; margin-bottom: 14px; }
+  .tab { flex: 1; padding: 14px 8px; border-radius: 14px; text-align: center; font-weight: 700;
+    background: #efe5d6; color: var(--muted); border: 2px solid transparent; }
+  .tab small { display: block; font-weight: 500; }
+  .tab.day.active { background: var(--day-bg); color: #7a5300; border-color: var(--day); }
+  .tab.night.active { background: var(--night-bg); color: var(--night); border-color: var(--night); }
+
+  .note { background: var(--card); border-radius: 14px; padding: 14px 16px; margin-bottom: 10px;
+    box-shadow: 0 1px 3px rgba(80,50,10,.08); }
+  .note .text { white-space: pre-wrap; word-break: break-word; }
+  .note .text.locked { color: var(--danger); font-style: italic; }
+  .note .meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+    color: var(--muted); font-size: 13px; }
+  .note .actions { margin-left: auto; display: flex; gap: 8px; }
+  .badge { padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 12px; }
+  .badge.day { background: var(--day-bg); color: #7a5300; }
+  .badge.night { background: var(--night-bg); color: var(--night); }
+  .empty { text-align: center; color: var(--muted); padding: 34px 10px; }
+
+  .bottombar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--bg);
+    border-top: 1px solid var(--line); padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    display: flex; gap: 10px; max-width: 100%; }
+  .bottombar > div { max-width: 640px; margin: 0 auto; display: flex; gap: 10px; width: 100%; }
+  .bottombar button { flex: 1; }
+
+  .overlay { position: fixed; inset: 0; z-index: 30; background: rgba(30,20,10,.5);
+    display: flex; align-items: flex-end; justify-content: center; }
+  .overlay.draw { z-index: 40; align-items: center; padding: 20px; }
+  .sheet { background: var(--bg); width: 100%; max-width: 520px; border-radius: 20px 20px 0 0;
+    padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); max-height: 92vh; overflow: auto; }
+  .overlay.draw .sheet { border-radius: 20px; }
+  .sheet h2 { margin: 0 0 10px; font-size: 21px; }
+  .row { display: flex; gap: 10px; margin-top: 18px; }
+  .row button { flex: 1; }
+  .checks { display: flex; gap: 10px; }
+  .check { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600;
+    padding: 12px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; }
+  .check input { width: 20px; height: 20px; }
+  .count { text-align: right; color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  .drawn { background: #fff; border: 2px solid var(--brand); border-radius: 16px; padding: 20px;
+    font-size: 21px; text-align: center; white-space: pre-wrap; word-break: break-word; margin: 10px 0; }
+  .banner { position: fixed; top: 56px; left: 0; right: 0; z-index: 20; background: #fff3d1; color: #6b4a00;
+    padding: 10px 16px; display: flex; gap: 12px; align-items: center; justify-content: space-between;
+    border-bottom: 2px solid var(--day); }
+  .toast { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); z-index: 60;
+    background: #2e2a25; color: #fff; padding: 12px 18px; border-radius: 12px; max-width: 90%; text-align: center; }
+  .spinner { text-align: center; padding: 60px 0; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<div id="banner"></div>
+<div id="editor"></div>
+<div id="drawlayer"></div>
+<div id="toast"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script src="crypto.js"></script>
+<script>
+"use strict";
+
+// ------------------------------------------------------------------ setup
+const CFG = window.APP_CONFIG;
+const NC = window.NotesCrypto;
+const JARS = { 1: "Día", 2: "Tarde/Noche" };
+const JAR_CLASS = { 1: "day", 2: "night" };
+const JAR_ICON = { 1: "☀️", 2: "🌙" };
+const KEY_PREFIX = "tarros_key_v1_";
+const MAX_LEN = 500;
+
+const $ = (id) => document.getElementById(id);
+const state = {
+  sb: null, user: null, myName: "", otherName: "", key: null,
+  jar: 1, notes: [], draw: null, drawText: null, drawSig: null,
+  timer: null, channel: null
+};
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value" || k === "checked" || k === "disabled") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  }
+  return el;
+}
+function setScreen(...nodes) { const s = $("screen"); s.replaceChildren(...nodes); }
+function toast(msg) {
+  const t = h("div", { class: "toast" }, msg);
+  $("toast").replaceChildren(t);
+  setTimeout(() => { if (t.parentNode) t.remove(); }, 3500);
+}
+function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
+function errText(e) {
+  const m = (e && (e.message || e.details)) || String(e);
+  if (m.includes("draw_in_progress")) return `Ya hay una extracción en curso. Espera a que ${state.otherName} cierre la nota.`;
+  if (m.includes("jar_empty")) return "Ese tarro está vacío: no hay notas que sacar.";
+  if (m.includes("draw_not_found") || m.includes("draw_not_pending")) return "La petición ya no está disponible.";
+  if (/fetch|network|Failed/i.test(m)) return "Sin conexión. Inténtalo de nuevo cuando tengas internet.";
+  return "Error: " + m;
+}
+async function busy(btn, fn) {
+  if (btn) btn.disabled = true;
+  try { return await fn(); }
+  catch (e) { toast(errText(e)); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  if (!CFG || CFG.SUPABASE_URL.startsWith("PASTE") || CFG.SUPABASE_ANON_KEY.startsWith("PASTE")) {
+    return setScreen(h("div", { class: "center" },
+      h("h1", {}, "Falta configurar"),
+      h("p", {}, "Edita el archivo config.js y pega la URL y la clave pública (anon) de tu proyecto de Supabase.")));
+  }
+  if (!window.supabase) {
+    return setScreen(h("div", { class: "center" }, h("h1", {}, "Sin conexión"),
+      h("p", {}, "No se pudo cargar la aplicación. Comprueba tu conexión a internet y recarga.")));
+  }
+  state.sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+  setScreen(h("div", { class: "spinner" }, "Cargando…"));
+  const { data } = await state.sb.auth.getSession();
+  if (data.session) await afterLogin(data.session.user);
+  else showLogin();
+
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+// ------------------------------------------------------------------ login
+function showLogin(msg) {
+  const name = h("input", { type: "text", id: "name", autocomplete: "username", autocapitalize: "words", placeholder: "Tu nombre" });
+  const pass = h("input", { type: "password", id: "pass", autocomplete: "current-password", placeholder: "Contraseña" });
+  const err = h("div", { class: "error" }, msg || "");
+  const btn = h("button", { type: "submit", style: "width:100%;margin-top:18px" }, "Entrar");
+  const form = h("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      busy(btn, async () => {
+        const typed = name.value.trim();
+        const user = CFG.USERS.find((u) => u.toLowerCase() === typed.toLowerCase());
+        if (!user) { err.textContent = "Nombre o contraseña incorrectos."; return; }
+        const { data, error } = await state.sb.auth.signInWithPassword({
+          email: `${user.toLowerCase()}@${CFG.EMAIL_DOMAIN}`, password: pass.value
+        });
+        if (error) { err.textContent = "Nombre o contraseña incorrectos."; return; }
+        await afterLogin(data.user);
+      });
+    }
+  },
+    h("label", { for: "name" }, "Nombre"), name,
+    h("label", { for: "pass" }, "Contraseña"), pass,
+    err, btn);
+  setScreen(h("div", { class: "center" },
+    h("div", { class: "logo" }, "☀️", "🌙"),
+    h("h1", {}, "Tarros de notas"),
+    h("p", { class: "hint" }, "Inicia sesión para continuar."),
+    form));
+}
+
+async function afterLogin(user) {
+  state.user = user;
+  const local = (user.email || "").split("@")[0].toLowerCase();
+  state.myName = CFG.USERS.find((u) => u.toLowerCase() === local) || cap(local);
+  state.otherName = CFG.USERS.find((u) => u !== state.myName) || "la otra persona";
+  if (await tryStoredKey()) return enterApp();
+  await showPassphrase();
+}
+
+// ------------------------------------------------------- shared passphrase
+const keyName = () => KEY_PREFIX + state.user.id;
+
+async function fetchCheck() {
+  const { data, error } = await state.sb.from("keycheck").select("ciphertext").maybeSingle();
+  if (error) throw error;
+  return data ? data.ciphertext : null;
+}
+async function verifyKey(key, check) {
+  try { return (await NC.decrypt(key, check)) === NC.CHECK_TEXT; } catch { return false; }
+}
+async function tryStoredKey() {
+  const raw = localStorage.getItem(keyName());
+  if (!raw) return false;
+  try {
+    const key = await NC.importKey(raw);
+    const check = await fetchCheck();
+    if (check && await verifyKey(key, check)) { state.key = key; return true; }
+  } catch (e) { /* fall through: ask again */ }
+  localStorage.removeItem(keyName());
+  return false;
+}
+
+async function showPassphrase() {
+  let check;
+  try { check = await fetchCheck(); }
+  catch (e) { return setScreen(h("div", { class: "center" }, h("p", {}, errText(e)), h("button", { onclick: () => location.reload() }, "Reintentar"))); }
+  const first = !check;
+  const p1 = h("input", { type: "password", id: "p1", autocomplete: "off", placeholder: "Frase secreta" });
+  const p2 = first ? h("input", { type: "password", id: "p2", autocomplete: "off", placeholder: "Repite la frase secreta" }) : null;
+  const err = h("div", { class: "error" });
+  const btn = h("button", { type: "submit", style: "width:100%;margin-top:18px" }, first ? "Crear frase secreta" : "Continuar");
+  const form = h("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      busy(btn, async () => {
+        err.textContent = "";
+        const pass = p1.value;
+        if (first) {
+          if (pass.length < 8) { err.textContent = "Usa al menos 8 caracteres."; return; }
+          if (pass !== p2.value) { err.textContent = "Las dos frases no coinciden."; return; }
+        } else if (!pass) return;
+        const keyB64 = await NC.deriveKeyB64(pass);
+        const key = await NC.importKey(keyB64);
+        if (first) {
+          const { error } = await state.sb.from("keycheck").insert({ ciphertext: await NC.encrypt(key, NC.CHECK_TEXT) });
+          if (error) {   // the other phone may have just created it: verify against that one
+            const c = await fetchCheck();
+            if (!c || !(await verifyKey(key, c))) { err.textContent = "Ya existe una frase secreta distinta. Pregunta cuál es."; return; }
+          }
+        } else if (!(await verifyKey(key, check))) {
+          err.textContent = "Esa no es la frase secreta correcta."; return;
+        }
+        localStorage.setItem(keyName(), keyB64);
+        state.key = key;
+        enterApp();
+      });
+    }
+  },
+    first
+      ? h("p", {}, "Elegid juntos una frase secreta. Sirve para cifrar las notas: sin ella nadie, ni siquiera el administrador de la base de datos, puede leerlas.")
+      : h("p", {}, "Escribe la frase secreta compartida. Solo se pide una vez en este teléfono."),
+    h("label", { for: "p1" }, "Frase secreta"), p1,
+    first ? [h("label", { for: "p2" }, "Repetir"), p2,
+      h("p", { class: "hint" }, "⚠️ Guárdala bien: si se pierde, las notas no se pueden recuperar. Los dos teléfonos deben usar la misma.")] : null,
+    err, btn,
+    h("p", {}, h("button", { type: "button", class: "link", onclick: logout }, "Cerrar sesión")));
+  setScreen(h("div", { class: "center" }, h("div", { class: "logo" }, "🔐"), h("h1", {}, "Frase secreta"), form));
+}
+
+async function logout() {
+  try { await state.sb.auth.signOut(); } catch {}
+  location.reload();
+}
+
+// ------------------------------------------------------------------ app
+async function enterApp() {
+  setScreen(h("div", { class: "spinner" }, "Cargando…"));
+  try { await loadNotes(); await loadDraw(); }
+  catch (e) { toast(errText(e)); }
+  renderMain();
+  startLive();
+}
+
+function startLive() {
+  if (state.timer) return;
+  state.channel = state.sb.channel("draws-live")
+    .on("postgres_changes", { event: "*", schema: "public", table: "draws" }, () => loadDraw())
+    .subscribe();
+  state.timer = setInterval(() => { if (!document.hidden) loadDraw(); }, 4000);   // safety net
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { loadDraw(); loadNotes().then(renderMain).catch(() => {}); }
+  });
+}
+
+async function loadNotes() {
+  const { data, error } = await state.sb.from("notes")
+    .select("id, ciphertext, created_at, note_jars(jar)")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  state.notes = await Promise.all(data.map(async (n) => {
+    let text = null;
+    try { text = await NC.decrypt(state.key, n.ciphertext); } catch {}
+    return { id: n.id, text, created_at: n.created_at, jars: n.note_jars.map((j) => j.jar).sort() };
+  }));
+}
+
+function renderMain() {
+  const list = state.notes.filter((n) => n.jars.includes(state.jar));
+  const counts = { 1: 0, 2: 0 };
+  state.notes.forEach((n) => n.jars.forEach((j) => counts[j]++));
+
+  const tab = (jar) => h("button", {
+    class: `tab ${JAR_CLASS[jar]} ${state.jar === jar ? "active" : ""}`,
+    onclick: () => { state.jar = jar; renderMain(); }
+  }, `${JAR_ICON[jar]} ${JARS[jar]}`, h("small", {}, `${counts[jar]} ${counts[jar] === 1 ? "nota" : "notas"}`));
+
+  const cards = list.length
+    ? list.map(noteCard)
+    : [h("div", { class: "empty" }, `Aún no tienes notas en «${JARS[state.jar]}». Pulsa «Nueva nota» para añadir una.`)];
+
+  setScreen(
+    h("header", { class: "top" },
+      h("h1", {}, `Hola, ${state.myName}`),
+      h("button", { onclick: () => { if (confirm("¿Cerrar sesión?")) logout(); } }, "Salir")),
+    h("main", {},
+      h("div", { class: "tabs" }, tab(1), tab(2)),
+      h("p", { class: "hint", style: "margin:0 0 12px" }, "Solo ves tus propias notas."),
+      cards),
+    h("div", { class: "bottombar" }, h("div", {},
+      h("button", { class: "secondary", onclick: (e) => requestDraw(e.currentTarget) }, `🎲 Sacar de «${JARS[state.jar]}»`),
+      h("button", { onclick: () => openEditor(null) }, "＋ Nueva nota"))));
+  renderDraw();   // keep the draw banner position correct
+}
+
+function noteCard(n) {
+  const when = new Date(n.created_at).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
+  return h("div", { class: "note" },
+    n.text == null
+      ? h("div", { class: "text locked" }, "🔒 No se puede descifrar (¿frase secreta distinta?)")
+      : h("div", { class: "text" }, n.text),
+    h("div", { class: "meta" },
+      n.jars.map((j) => h("span", { class: `badge ${JAR_CLASS[j]}` }, `${JAR_ICON[j]} ${JARS[j]}`)),
+      h("span", {}, when),
+      h("div", { class: "actions" },
+        h("button", { class: "secondary small", onclick: () => openEditor(n) }, "Editar"),
+        h("button", { class: "secondary small", onclick: () => deleteNote(n) }, "Eliminar"))));
+}
+
+// ------------------------------------------------------------ note editor
+function openEditor(note) {
+  const ta = h("textarea", { rows: 5, maxlength: MAX_LEN, placeholder: "Escribe tu nota…", value: note && note.text ? note.text : "" });
+  const count = h("div", { class: "count" });
+  const updateCount = () => { count.textContent = `${ta.value.length}/${MAX_LEN}`; };
+  ta.addEventListener("input", updateCount); updateCount();
+
+  const selected = new Set(note ? note.jars : [state.jar]);
+  const boxes = [1, 2].map((jar) => {
+    const cb = h("input", { type: "checkbox", checked: selected.has(jar) });
+    return { jar, cb, el: h("label", { class: "check" }, cb, `${JAR_ICON[jar]} ${JARS[jar]}`) };
+  });
+  const err = h("div", { class: "error" });
+  const save = h("button", { onclick: () => busy(save, async () => {
+    const text = ta.value.trim();
+    const jars = boxes.filter((b) => b.cb.checked).map((b) => b.jar);
+    if (!text) { err.textContent = "Escribe algo en la nota."; return; }
+    if (!jars.length) { err.textContent = "Elige al menos un tarro."; return; }
+    await saveNote(note, text, jars);
+    closeEditor();
+    await loadNotes(); renderMain();
+  }) }, "Guardar");
+
+  const sheet = h("div", { class: "sheet" },
+    h("h2", {}, note ? "Editar nota" : "Nueva nota"),
+    ta, count,
+    h("label", {}, "¿En qué tarro?"),
+    h("div", { class: "checks" }, boxes.map((b) => b.el)),
+    err,
+    h("div", { class: "row" }, h("button", { class: "secondary", onclick: closeEditor }, "Cancelar"), save));
+  $("editor").replaceChildren(h("div", { class: "overlay", onclick: (e) => { if (e.target.classList.contains("overlay")) closeEditor(); } }, sheet));
+  ta.focus();
+}
+function closeEditor() { $("editor").replaceChildren(); }
+
+async function saveNote(note, text, jars) {
+  const ciphertext = await NC.encrypt(state.key, text);
+  const sb = state.sb;
+  if (!note) {
+    const { data, error } = await sb.from("notes").insert({ ciphertext }).select("id").single();
+    if (error) throw error;
+    const { error: e2 } = await sb.from("note_jars").insert(jars.map((jar) => ({ note_id: data.id, jar })));
+    if (e2) { await sb.from("notes").delete().eq("id", data.id); throw e2; }
+  } else {
+    const { error } = await sb.from("notes").update({ ciphertext, updated_at: new Date().toISOString() }).eq("id", note.id);
+    if (error) throw error;
+    const add = jars.filter((j) => !note.jars.includes(j));
+    const remove = note.jars.filter((j) => !jars.includes(j));
+    if (add.length) {
+      const { error: e1 } = await sb.from("note_jars").insert(add.map((jar) => ({ note_id: note.id, jar })));
+      if (e1) throw e1;
+    }
+    if (remove.length) {
+      const { error: e2 } = await sb.from("note_jars").delete().eq("note_id", note.id).in("jar", remove);
+      if (e2) throw e2;
+    }
+  }
+}
+
+async function deleteNote(n) {
+  if (!confirm("¿Eliminar esta nota? No se puede deshacer.")) return;
+  try {
+    const { error } = await state.sb.from("notes").delete().eq("id", n.id);
+    if (error) throw error;
+    await loadNotes(); renderMain();
+  } catch (e) { toast(errText(e)); }
+}
+
+// ------------------------------------------------------------------- draw
+async function requestDraw(btn) {
+  const jar = state.jar;
+  if (!confirm(`¿Pedir a ${state.otherName} sacar una nota de «${JARS[jar]}»? Tiene que aprobarlo.`)) return;
+  await busy(btn, async () => {
+    const { error } = await state.sb.rpc("request_draw", { p_jar: jar });
+    if (error) throw error;
+    await loadDraw();
+  });
+}
+
+async function respond(approve, btn) {
+  await busy(btn, async () => {
+    const { data, error } = await state.sb.rpc("respond_draw", { p_id: state.draw.id, p_approve: approve });
+    if (error) throw error;
+    if (data === "empty") toast("El tarro se quedó vacío; no se sacó ninguna nota.");
+    await loadNotes();
+    await loadDraw();
+    renderMain();
+  });
+}
+async function cancelDraw(btn) {
+  await busy(btn, async () => {
+    const { error } = await state.sb.rpc("cancel_draw", { p_id: state.draw.id });
+    if (error) throw error;
+    await loadDraw();
+  });
+}
+async function dismissDraw(btn) {
+  await busy(btn, async () => {
+    const { error } = await state.sb.rpc("dismiss_draw", { p_id: state.draw.id });
+    if (error) throw error;
+    await loadDraw();
+  });
+}
+
+async function loadDraw() {
+  if (!state.sb || !state.user) return;
+  const { data, error } = await state.sb.from("draws").select("*").maybeSingle();
+  if (error) return;   // transient (offline): keep showing what we have
+  const sig = data ? `${data.id}|${data.status}|${(data.dismissed_by || []).length}` : "none";
+  if (sig === state.drawSig) return;
+  const previous = state.drawSig;
+  state.drawSig = sig;
+  state.draw = data;
+  state.drawText = null;
+  if (data && data.status === "approved" && data.note_ciphertext) {
+    try { state.drawText = await NC.decrypt(state.key, data.note_ciphertext); }
+    catch { state.drawText = "🔒 No se puede descifrar (¿frase secreta distinta?)"; }
+  }
+  // A draw changes the jars, so refresh our own notes when something got resolved.
+  if (previous !== null && previous !== "none") { try { await loadNotes(); renderMain(); } catch {} }
+  renderDraw();
+}
+
+function renderDraw() {
+  const d = state.draw;
+  const banner = $("banner"), layer = $("drawlayer");
+  banner.replaceChildren(); layer.replaceChildren();
+  if (!d) return;
+  const mine = d.requested_by === state.user.id;
+  const jarName = `«${JARS[d.jar]}»`;
+  const modal = (...children) => layer.replaceChildren(h("div", { class: "overlay draw" }, h("div", { class: "sheet" }, children)));
+
+  if (d.status === "pending" && mine) {
+    const b = h("button", { class: "secondary small", onclick: (e) => cancelDraw(e.currentTarget) }, "Cancelar");
+    banner.replaceChildren(h("div", { class: "banner" },
+      h("span", {}, `⏳ Esperando a que ${state.otherName} apruebe sacar una nota de ${jarName}…`), b));
+  } else if (d.status === "pending") {
+    modal(h("h2", {}, "🎲 Petición para sacar una nota"),
+      h("p", {}, `${d.requested_by_name} quiere sacar una nota del tarro ${jarName}. Se elegirá una al azar entre las notas de los dos y se eliminará del tarro.`),
+      h("div", { class: "row" },
+        h("button", { class: "secondary", onclick: (e) => respond(false, e.currentTarget) }, "Rechazar"),
+        h("button", { onclick: (e) => respond(true, e.currentTarget) }, "Aprobar")));
+  } else if (d.status === "declined") {
+    if (mine) modal(h("h2", {}, "Petición rechazada"),
+      h("p", {}, `${state.otherName} ha rechazado sacar una nota de ${jarName}. No se ha eliminado nada.`),
+      h("div", { class: "row" }, h("button", { onclick: (e) => dismissDraw(e.currentTarget) }, "Cerrar")));
+  } else if (d.status === "approved") {
+    if (!(d.dismissed_by || []).includes(state.user.id)) {
+      modal(h("h2", {}, `${JAR_ICON[d.jar]} Nota sacada de ${jarName}`),
+        h("div", { class: "drawn" }, state.drawText ?? "…"),
+        h("p", { class: "hint" }, "Esta nota ya se ha eliminado del tarro. Al cerrar desaparece para ti."),
+        h("div", { class: "row" }, h("button", { onclick: (e) => dismissDraw(e.currentTarget) }, "Cerrar")));
+    }
+  }
+}
+
+boot();
+</script>
+</body>
+</html>

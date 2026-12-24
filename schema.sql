@@ -1,0 +1,235 @@
+-- =====================================================================
+-- Tarros de notas  -  database schema for Supabase (PostgreSQL)
+-- Run this ONCE in: Supabase dashboard > SQL Editor > New query > Run
+-- =====================================================================
+
+-- ---------- Tables ----------------------------------------------------
+
+-- One row per note. The text is stored ENCRYPTED (ciphertext) - the
+-- database and its owner never see the readable text.
+create table public.notes (
+  id          uuid primary key default gen_random_uuid(),
+  owner       uuid not null default auth.uid()
+                references auth.users(id) on delete cascade,
+  ciphertext  text not null check (length(ciphertext) < 6000),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+-- Which jar(s) a note is in. jar 1 = "Día", jar 2 = "Tarde/Noche".
+-- A note in both jars has two rows here but is still ONE note.
+create table public.note_jars (
+  note_id  uuid not null references public.notes(id) on delete cascade,
+  jar      smallint not null check (jar in (1, 2)),
+  primary key (note_id, jar)
+);
+
+-- The (single) draw in progress. A row exists from the moment someone
+-- requests a draw until it is finished/dismissed, so there is no history.
+create table public.draws (
+  id                 uuid primary key default gen_random_uuid(),
+  jar                smallint not null check (jar in (1, 2)),
+  requested_by       uuid not null references auth.users(id) on delete cascade,
+  requested_by_name  text not null,
+  status             text not null default 'pending'
+                       check (status in ('pending', 'approved', 'declined')),
+  note_ciphertext    text,                      -- filled in when approved
+  dismissed_by       uuid[] not null default '{}',
+  created_at         timestamptz not null default now(),
+  resolved_at        timestamptz
+);
+
+-- Only ONE draw can exist at any time (enforced by the database itself).
+create unique index draws_only_one on public.draws ((true));
+
+-- Small table used to check that both phones typed the same shared
+-- passphrase (it stores an encrypted constant, never the passphrase).
+create table public.keycheck (
+  id          int primary key default 1 check (id = 1),
+  ciphertext  text not null
+);
+
+-- ---------- Row Level Security ---------------------------------------
+
+alter table public.notes     enable row level security;
+alter table public.note_jars enable row level security;
+alter table public.draws     enable row level security;
+alter table public.keycheck  enable row level security;
+
+-- Notes: you can only see and change YOUR OWN notes.
+create policy notes_own on public.notes
+  for all to authenticated
+  using (owner = auth.uid())
+  with check (owner = auth.uid());
+
+-- Jar links: only for your own notes.
+create policy note_jars_own on public.note_jars
+  for all to authenticated
+  using (exists (select 1 from public.notes n
+                 where n.id = note_id and n.owner = auth.uid()))
+  with check (exists (select 1 from public.notes n
+                      where n.id = note_id and n.owner = auth.uid()));
+
+-- Draws: both users can read the current draw, but cannot write it directly.
+-- All changes go through the functions below.
+create policy draws_read on public.draws
+  for select to authenticated using (true);
+
+-- Key check: readable by both; it can be created once and never changed.
+create policy keycheck_read on public.keycheck
+  for select to authenticated using (true);
+create policy keycheck_insert on public.keycheck
+  for insert to authenticated with check (true);
+
+-- ---------- Draw functions -------------------------------------------
+-- These run with elevated rights (security definer) because the draw has
+-- to pick a random note among BOTH users' notes, including notes the
+-- caller is not allowed to read. The caller only ever gets back the one
+-- drawn (still encrypted) note, and only after the other user approved.
+
+-- 1) Ask to draw a note from a jar.
+create or replace function public.request_draw(p_jar smallint)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_id   uuid;
+  v_name text;
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+  if p_jar not in (1, 2) then raise exception 'invalid_jar'; end if;
+  if exists (select 1 from public.draws) then raise exception 'draw_in_progress'; end if;
+  if not exists (select 1 from public.note_jars where jar = p_jar) then
+    raise exception 'jar_empty';
+  end if;
+
+  select initcap(split_part(email, '@', 1)) into v_name
+    from auth.users where id = auth.uid();
+
+  insert into public.draws (jar, requested_by, requested_by_name)
+  values (p_jar, auth.uid(), coalesce(v_name, '?'))
+  returning id into v_id;
+
+  return v_id;
+end;
+$$;
+
+-- 2) The OTHER user approves or declines.
+--    Returns 'approved', 'declined' or 'empty'.
+create or replace function public.respond_draw(p_id uuid, p_approve boolean)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  d        public.draws%rowtype;
+  v_note   uuid;
+  v_cipher text;
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+
+  select * into d from public.draws where id = p_id for update;
+  if not found then raise exception 'draw_not_found'; end if;
+  if d.status <> 'pending' then raise exception 'draw_not_pending'; end if;
+  if d.requested_by = auth.uid() then raise exception 'cannot_respond_own_request'; end if;
+
+  if not p_approve then
+    update public.draws set status = 'declined', resolved_at = now() where id = p_id;
+    return 'declined';
+  end if;
+
+  -- Pick one note at random from the jar; every note has the same chance.
+  select nj.note_id into v_note
+    from public.note_jars nj
+   where nj.jar = d.jar
+   order by random()
+   limit 1;
+
+  if v_note is null then
+    delete from public.draws where id = p_id;     -- jar became empty
+    return 'empty';
+  end if;
+
+  select ciphertext into v_cipher from public.notes where id = v_note;
+
+  -- Remove the note ONLY from the jar it was drawn from...
+  delete from public.note_jars where note_id = v_note and jar = d.jar;
+  -- ...and delete the note itself only if it is in no other jar.
+  if not exists (select 1 from public.note_jars where note_id = v_note) then
+    delete from public.notes where id = v_note;
+  end if;
+
+  update public.draws
+     set status = 'approved', note_ciphertext = v_cipher, resolved_at = now()
+   where id = p_id;
+
+  return 'approved';
+end;
+$$;
+
+-- 3) The requester cancels a request that is still pending.
+create or replace function public.cancel_draw(p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+  delete from public.draws
+   where id = p_id and requested_by = auth.uid() and status = 'pending';
+end;
+$$;
+
+-- 4) A user closes the result. When both closed an approved draw, it is
+--    deleted for good (the drawn note then exists nowhere).
+create or replace function public.dismiss_draw(p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  d public.draws%rowtype;
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+
+  select * into d from public.draws where id = p_id for update;
+  if not found then return; end if;
+
+  if d.status = 'pending' then
+    raise exception 'draw_pending';
+  elsif d.status = 'declined' then
+    if d.requested_by = auth.uid() then
+      delete from public.draws where id = p_id;
+    end if;
+  else  -- approved
+    if not (auth.uid() = any (d.dismissed_by)) then
+      update public.draws
+         set dismissed_by = array_append(dismissed_by, auth.uid())
+       where id = p_id
+       returning * into d;
+    end if;
+    if cardinality(d.dismissed_by) >= 2 then
+      delete from public.draws where id = p_id;
+    end if;
+  end if;
+end;
+$$;
+
+-- Only logged-in users may call these functions.
+revoke all on function public.request_draw(smallint)  from public, anon;
+revoke all on function public.respond_draw(uuid, boolean) from public, anon;
+revoke all on function public.cancel_draw(uuid)       from public, anon;
+revoke all on function public.dismiss_draw(uuid)      from public, anon;
+grant execute on function public.request_draw(smallint)      to authenticated;
+grant execute on function public.respond_draw(uuid, boolean) to authenticated;
+grant execute on function public.cancel_draw(uuid)           to authenticated;
+grant execute on function public.dismiss_draw(uuid)          to authenticated;
+
+-- ---------- Realtime --------------------------------------------------
+-- So the other phone is told immediately when a draw is requested/answered.
+alter publication supabase_realtime add table public.draws;
