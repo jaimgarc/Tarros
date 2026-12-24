@@ -56,6 +56,16 @@ alter table public.note_jars enable row level security;
 alter table public.draws     enable row level security;
 alter table public.keycheck  enable row level security;
 
+-- ---------- Table permissions ----------------------------------------
+-- Explicit grants, so the app works whatever you chose for "Grant API access
+-- to new tables automatically" when creating the project. Row Level Security
+-- (below) still decides which ROWS each person may touch.
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.notes     to authenticated;
+grant select, insert, update, delete on public.note_jars to authenticated;
+grant select                         on public.draws     to authenticated;
+grant select, insert                 on public.keycheck  to authenticated;
+
 -- Notes: you can only see and change YOUR OWN notes.
 create policy notes_own on public.notes
   for all to authenticated
@@ -220,6 +230,22 @@ begin
 end;
 $$;
 
+-- 5) Total number of notes in each jar (both people's notes together).
+--    Returns only counts, never any note content.
+create or replace function public.jar_counts()
+returns table (jar smallint, total bigint)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select j.jar::smallint, count(nj.note_id)
+    from (values (1), (2)) as j(jar)
+    left join public.note_jars nj on nj.jar = j.jar
+   group by j.jar
+   order by j.jar;
+$$;
+
 -- Only logged-in users may call these functions.
 revoke all on function public.request_draw(smallint)  from public, anon;
 revoke all on function public.respond_draw(uuid, boolean) from public, anon;
@@ -229,6 +255,8 @@ grant execute on function public.request_draw(smallint)      to authenticated;
 grant execute on function public.respond_draw(uuid, boolean) to authenticated;
 grant execute on function public.cancel_draw(uuid)           to authenticated;
 grant execute on function public.dismiss_draw(uuid)          to authenticated;
+revoke all on function public.jar_counts() from public, anon;
+grant execute on function public.jar_counts() to authenticated;
 
 -- ---------- Realtime --------------------------------------------------
 -- So the other phone is told immediately when a draw is requested/answered.

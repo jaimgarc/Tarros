@@ -48,7 +48,7 @@
   .tabs { display: flex; gap: 10px; margin-bottom: 14px; }
   .tab { flex: 1; padding: 14px 8px; border-radius: 14px; text-align: center; font-weight: 700;
     background: #efe5d6; color: var(--muted); border: 2px solid transparent; }
-  .tab small { display: block; font-weight: 500; }
+  .tab small { display: block; font-weight: 500; font-size: 13px; }
   .tab.day.active { background: var(--day-bg); color: #7a5300; border-color: var(--day); }
   .tab.night.active { background: var(--night-bg); color: var(--night); border-color: var(--night); }
 
@@ -120,7 +120,7 @@ const MAX_LEN = 500;
 const $ = (id) => document.getElementById(id);
 const state = {
   sb: null, user: null, myName: "", otherName: "", key: null,
-  jar: 1, notes: [], draw: null, drawText: null, drawSig: null,
+  jar: 1, notes: [], totals: null, draw: null, drawText: null, drawSig: null,
   timer: null, channel: null
 };
 
@@ -197,7 +197,12 @@ function showLogin(msg) {
         const { data, error } = await state.sb.auth.signInWithPassword({
           email: `${user.toLowerCase()}@${CFG.EMAIL_DOMAIN}`, password: pass.value
         });
-        if (error) { err.textContent = "Nombre o contraseña incorrectos."; return; }
+        if (error) {
+          const m = error.message || "";
+          if (/Invalid login credentials/i.test(m)) err.textContent = "Nombre o contraseña incorrectos.";
+          else err.textContent = "No se pudo entrar: " + m;
+          return;
+        }
         await afterLogin(data.user);
       });
     }
@@ -310,7 +315,11 @@ function startLive() {
   state.channel = state.sb.channel("draws-live")
     .on("postgres_changes", { event: "*", schema: "public", table: "draws" }, () => loadDraw())
     .subscribe();
-  state.timer = setInterval(() => { if (!document.hidden) loadDraw(); }, 4000);   // safety net
+  state.timer = setInterval(() => {   // safety net + keeps the jar totals fresh
+    if (document.hidden) return;
+    loadDraw();
+    loadCounts().then((changed) => { if (changed) renderMain(); });
+  }, 4000);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) { loadDraw(); loadNotes().then(renderMain).catch(() => {}); }
   });
@@ -326,6 +335,21 @@ async function loadNotes() {
     try { text = await NC.decrypt(state.key, n.ciphertext); } catch {}
     return { id: n.id, text, created_at: n.created_at, jars: n.note_jars.map((j) => j.jar).sort() };
   }));
+  await loadCounts();
+}
+
+// Total notes per jar (both people together). Only numbers, never content.
+// Returns true when the numbers changed. If it fails, the app just shows own counts.
+async function loadCounts() {
+  try {
+    const { data, error } = await state.sb.rpc("jar_counts");
+    if (error || !Array.isArray(data)) return false;
+    const t = { 1: 0, 2: 0 };
+    data.forEach((r) => { t[r.jar] = Number(r.total); });
+    const changed = !state.totals || t[1] !== state.totals[1] || t[2] !== state.totals[2];
+    state.totals = t;
+    return changed;
+  } catch { return false; }
 }
 
 function renderMain() {
@@ -336,7 +360,7 @@ function renderMain() {
   const tab = (jar) => h("button", {
     class: `tab ${JAR_CLASS[jar]} ${state.jar === jar ? "active" : ""}`,
     onclick: () => { state.jar = jar; renderMain(); }
-  }, `${JAR_ICON[jar]} ${JARS[jar]}`, h("small", {}, `${counts[jar]} ${counts[jar] === 1 ? "nota" : "notas"}`));
+  }, `${JAR_ICON[jar]} ${JARS[jar]}`, h("small", {}, jarSummary(jar, counts[jar])));
 
   const cards = list.length
     ? list.map(noteCard)
@@ -354,6 +378,12 @@ function renderMain() {
       h("button", { class: "secondary", onclick: (e) => requestDraw(e.currentTarget) }, `🎲 Sacar de «${JARS[state.jar]}»`),
       h("button", { onclick: () => openEditor(null) }, "＋ Nueva nota"))));
   renderDraw();   // keep the draw banner position correct
+}
+
+function jarSummary(jar, mine) {
+  const own = `${mine} ${mine === 1 ? "tuya" : "tuyas"}`;
+  if (!state.totals) return `${mine} ${mine === 1 ? "nota" : "notas"}`;   // totals unavailable: own count only
+  return `${state.totals[jar]} en total · ${own}`;
 }
 
 function noteCard(n) {
