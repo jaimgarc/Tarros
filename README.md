@@ -10,7 +10,9 @@ Files in this folder:
 | `index.html` | The whole app (Spanish) |
 | `config.js` | **You edit this**: your Supabase URL and public key |
 | `crypto.js` | Encryption code |
-| `schema.sql` | Database tables, privacy rules and draw logic |
+| `schema.sql` | Full database setup (tables, privacy rules, draw logic, jar totals). Run **once** on a new, empty Supabase project |
+| `update_draw_decision.sql` | Small update for the accept / put-back step after a draw. Needed if your database was set up **before** that feature existed. Not needed for a fresh setup |
+| `update_jar_counts.sql` | Small update that adds the jar totals to a database that was set up **before** that feature existed. Not needed for a fresh setup |
 | `manifest.json`, `sw.js`, `icon-*.png` | Make it installable on the home screen |
 
 ---
@@ -18,12 +20,12 @@ Files in this folder:
 ## Step 1 - Supabase (database and login)
 
 1. Go to https://supabase.com, sign up, click **New project**. Pick a name, the region closest to you, and a database password (save it somewhere safe). Wait until the project is ready.
-2. Open **SQL Editor > New query**, paste the full contents of `schema.sql`, click **Run**. You should see "Success. No rows returned".
+2. Open **SQL Editor > New query**, paste the full contents of `schema.sql`, click **Run**. You should see "Success. No rows returned". Run it only once; running it again on the same project fails with "already exists" errors.
 3. **Close the doors to strangers:** Authentication > **Sign In / Providers** (older dashboards: Authentication > Settings) > turn **OFF** "Allow new users to sign up".
 4. **Create the two logins:** Authentication > **Users** > **Add user** > **Create new user**.
    - Email `mariola@jarras.app`, choose a password, tick **Auto Confirm User**, Create.
    - Email `jaime@jarras.app`, choose a password, tick **Auto Confirm User**, Create.
-   - (The addresses are only identifiers; no email is ever sent. In the app you log in with just the name, "Mariola" or "Jaime".)
+   - **Use exactly these addresses.** The app builds the login from the name typed, so "Mariola" becomes `mariola@jarras.app`. Real email addresses will not work. (No email is ever sent. In the app you log in with just the name, "Mariola" or "Jaime".)
 5. Go to **Project Settings > API** (or Data API) and copy the **Project URL** and the **anon / public** key.
 6. Open `config.js` and paste both values in place of the `PASTE_...` texts. Never put the `service_role` key anywhere.
 
@@ -45,9 +47,12 @@ To change anything later, edit the file on GitHub (or upload it again) and wait 
 ## How it behaves
 
 - Each person only sees their own notes. A note can be in one jar or in both.
-- **Sacar de «jar»** sends a request to the other person. If they approve, one note is picked at random from that jar (from both people's notes, equal chances), both see it, and it is deleted from that jar only. If they decline (or you cancel), nothing is deleted.
-- The note stays on screen until each person presses **Cerrar**. No history is kept.
+- **Sacar de «jar»** sends a request to the other person. If they approve, one note is picked at random from that jar (from both people's notes, equal chances) and **both** see it. Nothing is deleted yet.
+- Then the first person to answer decides: **Aceptar** deletes the note from that jar only (a note that is also in the other jar stays there). **Devolver al tarro** leaves the note exactly where it was, and it is never deleted.
+- If they decline the request (or you cancel it), nothing happens either.
+- Both people see the result and each presses **Cerrar**. No history is kept.
 - Only one draw can be open at a time.
+- Each jar tab shows the **total** notes in that jar from both people (for example "3 en total · 1 tuya"), and how many of them are yours. Only the numbers are shared, never the notes.
 
 ## Privacy: what the owner can and cannot see
 
@@ -56,6 +61,13 @@ To change anything later, edit the file on GitHub (or upload it again) and wait 
 - **If the shared phrase is lost, the notes cannot be recovered.** There is no reset.
 - To start over with a new phrase (this deletes all notes), run in the SQL Editor:
   `delete from keycheck; delete from notes;` and then on each phone log out (menu > Salir) and clear the site data in Chrome.
+
+## Updating the app later
+
+- **App changes** (`index.html`, etc.): upload the changed file to GitHub, wait about a minute, then reload the app (Ctrl+F5 on a computer; close and reopen the installed app on a phone).
+- **Database changes:** when a change needs one, you get a small SQL file. Paste it into SQL Editor and Run it **once**. Do not re-run `schema.sql` on an existing project.
+- **If you set up before the accept / put-back step:** run `update_draw_decision.sql` once, **before** uploading the new `index.html`. (Run `update_jar_counts.sql` too if you never ran it.)
+- **If you set up before the jar totals feature:** run `update_jar_counts.sql` once. Until you do, the tabs show only your own counts.
 
 ## Good to know
 

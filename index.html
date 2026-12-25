@@ -151,6 +151,7 @@ function errText(e) {
   if (m.includes("draw_in_progress")) return `Ya hay una extracción en curso. Espera a que ${state.otherName} cierre la nota.`;
   if (m.includes("jar_empty")) return "Ese tarro está vacío: no hay notas que sacar.";
   if (m.includes("draw_not_found") || m.includes("draw_not_pending")) return "La petición ya no está disponible.";
+  if (m.includes("draw_not_approved")) return `${state.otherName} ya ha decidido sobre esta nota.`;
   if (/fetch|network|Failed/i.test(m)) return "Sin conexión. Inténtalo de nuevo cuando tengas internet.";
   return "Error: " + m;
 }
@@ -489,6 +490,19 @@ async function respond(approve, btn) {
     renderMain();
   });
 }
+async function decideDraw(keep, btn) {
+  await busy(btn, async () => {
+    try {
+      const { error } = await state.sb.rpc("decide_draw", { p_id: state.draw.id, p_keep: keep });
+      if (error) throw error;
+    } finally {
+      // Whatever happened (including "the other person answered first"), show the current state.
+      await loadNotes();
+      await loadDraw();
+      renderMain();
+    }
+  });
+}
 async function cancelDraw(btn) {
   await busy(btn, async () => {
     const { error } = await state.sb.rpc("cancel_draw", { p_id: state.draw.id });
@@ -514,7 +528,7 @@ async function loadDraw() {
   state.drawSig = sig;
   state.draw = data;
   state.drawText = null;
-  if (data && data.status === "approved" && data.note_ciphertext) {
+  if (data && ["approved", "kept", "returned"].includes(data.status) && data.note_ciphertext) {
     try { state.drawText = await NC.decrypt(state.key, data.note_ciphertext); }
     catch { state.drawText = "🔒 No se puede descifrar (¿frase secreta distinta?)"; }
   }
@@ -538,7 +552,7 @@ function renderDraw() {
       h("span", {}, `⏳ Esperando a que ${state.otherName} apruebe sacar una nota de ${jarName}…`), b));
   } else if (d.status === "pending") {
     modal(h("h2", {}, "🎲 Petición para sacar una nota"),
-      h("p", {}, `${d.requested_by_name} quiere sacar una nota del tarro ${jarName}. Se elegirá una al azar entre las notas de los dos y se eliminará del tarro.`),
+      h("p", {}, `${d.requested_by_name} quiere sacar una nota del tarro ${jarName}. Se elegirá una al azar entre las notas de los dos, y después decidiréis si se elimina del tarro o vuelve a él.`),
       h("div", { class: "row" },
         h("button", { class: "secondary", onclick: (e) => respond(false, e.currentTarget) }, "Rechazar"),
         h("button", { onclick: (e) => respond(true, e.currentTarget) }, "Aprobar")));
@@ -547,10 +561,21 @@ function renderDraw() {
       h("p", {}, `${state.otherName} ha rechazado sacar una nota de ${jarName}. No se ha eliminado nada.`),
       h("div", { class: "row" }, h("button", { onclick: (e) => dismissDraw(e.currentTarget) }, "Cerrar")));
   } else if (d.status === "approved") {
+    modal(h("h2", {}, `${JAR_ICON[d.jar]} Nota sacada de ${jarName}`),
+      h("div", { class: "drawn" }, state.drawText ?? "…"),
+      h("p", {}, "¿Qué hacéis con esta nota?"),
+      h("p", { class: "hint" }, "Si la aceptáis, se elimina del tarro. Si la devolvéis, vuelve al tarro y no se borra. Decide quien responda primero."),
+      h("div", { class: "row" },
+        h("button", { class: "secondary", onclick: (e) => decideDraw(false, e.currentTarget) }, "↩️ Devolver al tarro"),
+        h("button", { onclick: (e) => decideDraw(true, e.currentTarget) }, "✅ Aceptar")));
+  } else if (d.status === "kept" || d.status === "returned") {
     if (!(d.dismissed_by || []).includes(state.user.id)) {
-      modal(h("h2", {}, `${JAR_ICON[d.jar]} Nota sacada de ${jarName}`),
+      const who = d.decided_by === state.user.id ? "Lo has decidido tú." : `Lo ha decidido ${state.otherName}.`;
+      const title = d.status === "kept" ? `✅ Nota eliminada del tarro ${jarName}` : `↩️ La nota vuelve al tarro ${jarName}`;
+      const info = d.status === "kept" ? "La nota se ha eliminado del tarro." : "La nota sigue en el tarro y no se ha borrado.";
+      modal(h("h2", {}, title),
         h("div", { class: "drawn" }, state.drawText ?? "…"),
-        h("p", { class: "hint" }, "Esta nota ya se ha eliminado del tarro. Al cerrar desaparece para ti."),
+        h("p", { class: "hint" }, `${info} ${who}`),
         h("div", { class: "row" }, h("button", { onclick: (e) => dismissDraw(e.currentTarget) }, "Cerrar")));
     }
   }

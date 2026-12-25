@@ -32,8 +32,11 @@ create table public.draws (
   requested_by       uuid not null references auth.users(id) on delete cascade,
   requested_by_name  text not null,
   status             text not null default 'pending'
-                       check (status in ('pending', 'approved', 'declined')),
+                       constraint draws_status_check
+                       check (status in ('pending', 'approved', 'kept', 'returned', 'declined')),
+  note_id            uuid references public.notes(id) on delete set null,  -- the drawn note
   note_ciphertext    text,                      -- filled in when approved
+  decided_by         uuid references auth.users(id) on delete set null,  -- who answered first
   dismissed_by       uuid[] not null default '{}',
   created_at         timestamptz not null default now(),
   resolved_at        timestamptz
@@ -126,8 +129,8 @@ begin
 end;
 $$;
 
--- 2) The OTHER user approves or declines.
---    Returns 'approved', 'declined' or 'empty'.
+-- 2) The OTHER user approves or declines. Approving only PICKS the note;
+--    nothing is deleted yet. Returns 'approved', 'declined' or 'empty'.
 create or replace function public.respond_draw(p_id uuid, p_approve boolean)
 returns text
 language plpgsql
@@ -165,22 +168,16 @@ begin
 
   select ciphertext into v_cipher from public.notes where id = v_note;
 
-  -- Remove the note ONLY from the jar it was drawn from...
-  delete from public.note_jars where note_id = v_note and jar = d.jar;
-  -- ...and delete the note itself only if it is in no other jar.
-  if not exists (select 1 from public.note_jars where note_id = v_note) then
-    delete from public.notes where id = v_note;
-  end if;
-
   update public.draws
-     set status = 'approved', note_ciphertext = v_cipher, resolved_at = now()
+     set status = 'approved', note_id = v_note, note_ciphertext = v_cipher, resolved_at = now()
    where id = p_id;
 
   return 'approved';
 end;
 $$;
 
--- 3) The requester cancels a request that is still pending.
+-- 3) (below) decide_draw: the first user to answer accepts or puts the note back.
+-- The requester can cancel a request that is still pending:
 create or replace function public.cancel_draw(p_id uuid)
 returns void
 language plpgsql
@@ -194,8 +191,42 @@ begin
 end;
 $$;
 
--- 4) A user closes the result. When both closed an approved draw, it is
---    deleted for good (the drawn note then exists nowhere).
+create or replace function public.decide_draw(p_id uuid, p_keep boolean)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  d public.draws%rowtype;
+begin
+  if auth.uid() is null then raise exception 'not_authenticated'; end if;
+
+  select * into d from public.draws where id = p_id for update;
+  if not found then raise exception 'draw_not_found'; end if;
+  -- The FIRST answer decides; if the other person already answered, this fails.
+  if d.status <> 'approved' then raise exception 'draw_not_approved'; end if;
+
+  if p_keep then
+    -- Accepted: remove the note ONLY from the jar it was drawn from, and delete
+    -- the note itself only if it is in no other jar.
+    delete from public.note_jars where note_id = d.note_id and jar = d.jar;
+    if d.note_id is not null
+       and not exists (select 1 from public.note_jars where note_id = d.note_id) then
+      delete from public.notes where id = d.note_id;
+    end if;
+    update public.draws set status = 'kept', decided_by = auth.uid() where id = p_id;
+    return 'kept';
+  end if;
+
+  -- Put back: the note stays in its jar and is never deleted.
+  update public.draws set status = 'returned', decided_by = auth.uid() where id = p_id;
+  return 'returned';
+end;
+$$;
+
+-- 4) Closing the result. Only possible once the draw is settled
+--    (declined, kept or returned). Deleted for good when both closed it.
 create or replace function public.dismiss_draw(p_id uuid)
 returns void
 language plpgsql
@@ -212,11 +243,13 @@ begin
 
   if d.status = 'pending' then
     raise exception 'draw_pending';
+  elsif d.status = 'approved' then
+    raise exception 'draw_undecided';
   elsif d.status = 'declined' then
     if d.requested_by = auth.uid() then
       delete from public.draws where id = p_id;
     end if;
-  else  -- approved
+  else  -- kept / returned
     if not (auth.uid() = any (d.dismissed_by)) then
       update public.draws
          set dismissed_by = array_append(dismissed_by, auth.uid())
@@ -250,10 +283,12 @@ $$;
 revoke all on function public.request_draw(smallint)  from public, anon;
 revoke all on function public.respond_draw(uuid, boolean) from public, anon;
 revoke all on function public.cancel_draw(uuid)       from public, anon;
+revoke all on function public.decide_draw(uuid, boolean) from public, anon;
 revoke all on function public.dismiss_draw(uuid)      from public, anon;
 grant execute on function public.request_draw(smallint)      to authenticated;
 grant execute on function public.respond_draw(uuid, boolean) to authenticated;
 grant execute on function public.cancel_draw(uuid)           to authenticated;
+grant execute on function public.decide_draw(uuid, boolean)  to authenticated;
 grant execute on function public.dismiss_draw(uuid)          to authenticated;
 revoke all on function public.jar_counts() from public, anon;
 grant execute on function public.jar_counts() to authenticated;
